@@ -1,5 +1,6 @@
 import { Roster, LineupConfig, Player, DailyFaceoffLines } from "./types";
 import { AppState, emptyLineup } from "./state";
+import { createPlayerPicker } from "./playerPicker";
 
 // Roster suggestions remain available, but every slot also accepts a name that
 // isn't on the API roster (call-ups, trades, or a failed roster request).
@@ -14,11 +15,6 @@ export function renderLineupSlots(
   const lineup = emptyLineup();
   state.lineups[team] = lineup;
 
-  const hint = document.createElement("p");
-  hint.className = "info-text";
-  hint.textContent = "Select a player, or choose “Type a player manually…” for someone missing from the roster. Extra skaters are optional.";
-  container.appendChild(hint);
-
   const addSection = (label: string) => {
     const heading = document.createElement("div");
     heading.className = "section-label";
@@ -28,7 +24,7 @@ export function renderLineupSlots(
 
   const source = document.createElement("p");
   source.className = "info-text lineup-source";
-  source.textContent = "Roster order — review lines before posting.";
+  source.textContent = "Roster";
   container.appendChild(source);
 
   const addSlot = (row: HTMLElement, players: Player[], label: string, path: string, initial = "") => {
@@ -36,40 +32,20 @@ export function renderLineupSlots(
     field.className = "lineup-slot";
     const caption = document.createElement("label");
     caption.textContent = label;
-    const select = document.createElement("select");
-    select.id = `${team}-${path.replace(/\./g, "-")}`;
-    caption.htmlFor = select.id;
-    select.setAttribute("aria-label", `${team} ${label}`);
-    select.dataset.slot = path;
-    const empty = new Option("-- Select player --", "");
-    select.add(empty);
-    [...players].sort((a, b) => a.sweaterNumber - b.sweaterNumber).forEach(player => {
-      const name = `${player.firstName} ${player.lastName}`;
-      select.add(new Option(`#${player.sweaterNumber} - ${player.lastName}, ${player.firstName} (${player.positionCode})`, name));
-    });
-    select.add(new Option("Type a player manually…", "__manual__"));
-    const input = document.createElement("input");
-    input.type = "text";
-    input.placeholder = "Player name";
-    input.setAttribute("aria-label", `${team} ${label} manual name`);
-    input.dataset.manualSlot = path;
-    input.hidden = true;
+    const id = `${team}-${path.replace(/\./g, "-")}`;
+    caption.htmlFor = id;
     const update = (name: string) => {
       const [group, index, slot] = path.split(".");
       const current = state.lineups[team];
-      source.textContent = "Manual selections — review before posting.";
+      source.textContent = "Edited";
+      source.title = "Manually edited";
       if (group === "forwards" || group === "defense") current[group][+index][+slot] = name;
       else if (group === "goalies" || group === "extraForwards" || group === "extraDefense") current[group][+index] = name;
       if (group === "goalies") onGoalieChange?.();
     };
-    select.addEventListener("change", () => {
-      input.hidden = select.value !== "__manual__";
-      if (!input.hidden) input.focus();
-      update(input.hidden ? select.value : input.value.trim());
-    });
-    input.addEventListener("input", () => update(input.value.trim()));
-    select.value = initial;
-    field.append(caption, select, input);
+    const picker = createPlayerPicker(players, id, `${team} ${label}`, initial, update);
+    picker.querySelector("input")!.dataset.slot = path;
+    field.append(caption, picker);
     row.appendChild(field);
   };
 
@@ -112,17 +88,14 @@ export function renderLineupSlots(
 
 /** Sync by slot identity, including imported names missing from the roster. */
 export function syncLineupUI(container: HTMLElement, lineup: LineupConfig): void {
-  container.querySelectorAll<HTMLSelectElement>("select[data-slot]").forEach(select => {
-    const path = select.dataset.slot!;
-    const [group, index, slot] = path.split(".");
-    let name = "";
-    if (group === "forwards" || group === "defense") name = lineup[group][+index]?.[+slot] ?? "";
-    else if (group === "goalies" || group === "extraForwards" || group === "extraDefense") name = lineup[group][+index] ?? "";
-    const input = select.parentElement!.querySelector<HTMLInputElement>("input")!;
-    const known = Array.from(select.options).some(option => option.value === name && name !== "__manual__");
-    select.value = known ? name : "__manual__";
-    input.hidden = known;
-    input.value = known ? "" : name;
+  container.querySelectorAll<HTMLInputElement>("input[data-slot]").forEach(input => {
+    const [group, index, slot] = input.dataset.slot!.split(".");
+    if (group === "forwards" || group === "defense") input.value = lineup[group][+index]?.[+slot] ?? "";
+    else if (group === "goalies" || group === "extraForwards" || group === "extraDefense") input.value = lineup[group][+index] ?? "";
+    input.setAttribute("aria-expanded", "false");
+    input.removeAttribute("aria-activedescendant");
+    const list = input.parentElement!.querySelector<HTMLElement>(".player-options");
+    if (list) list.hidden = true;
   });
 }
 
@@ -134,14 +107,15 @@ export function syncLineupUI(container: HTMLElement, lineup: LineupConfig): void
  * up with everything else keyed off that string (headshots, dropdown values).
  */
 export function matchPlayerName(input: string, allPlayers: Player[]): string {
-  const clean = input.replace(/[#\d\-\*\[\]]/g, "").trim().toLowerCase();
+  const normalize = (name: string) => name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z\s]/g, "").trim().replace(/\s+/g, " ");
+  const clean = normalize(input);
   if (!clean) return "";
 
   let best = "";
   let score = 0;
   for (const p of allPlayers) {
-    const last = p.lastName.toLowerCase();
-    const full = `${p.firstName.toLowerCase()} ${last}`;
+    const last = normalize(p.lastName);
+    const full = normalize(`${p.firstName} ${p.lastName}`);
     if (clean === full || clean === last) {
       return `${p.firstName} ${p.lastName}`;
     }
@@ -232,7 +206,15 @@ export function applyDailyFaceoffLines(
     if (pair.some(Boolean)) dPairs++;
   });
 
+  if (lines.extraForwards) lineup.extraForwards = [fuzzyMatch(lines.extraForwards[0] ?? ""), fuzzyMatch(lines.extraForwards[1] ?? "")];
   if (lines.extraDefense) lineup.extraDefense = [fuzzyMatch(lines.extraDefense[0] ?? "")];
+
+  if (lines.sourceKind === "last-game") {
+    const shoots = (name: string) => roster.defensemen.find(p => `${p.firstName} ${p.lastName}` === name)?.shootsCatches;
+    for (const pair of lineup.defense) {
+      if (shoots(pair[0]) === "R" && shoots(pair[1]) === "L") pair.reverse();
+    }
+  }
 
   lines.goalies.slice(0, 2).forEach((name, idx) => {
     lineup.goalies[idx] = fuzzyMatch(name);

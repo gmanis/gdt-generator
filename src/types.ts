@@ -180,6 +180,9 @@ export interface DailyFaceoffLines {
   sourceName: string;
   sourceUrl?: string;
   projectedDate?: string;
+  lineupDate?: string;
+  sourceKind?: "projected" | "last-game";
+  extraForwards?: string[];
   extraDefense?: string[];
   updatedAt: string;
   forwards: string[][];

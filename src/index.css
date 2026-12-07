@@ -884,3 +884,22 @@ textarea.editor {
 
 .lineup-slot select { width: 100%; min-width: 0; }
 .lineup-slot input[hidden] { display: none; }
+
+.player-picker { position: relative; min-width: 0; }
+.player-picker input { padding-right: 1.7rem; }
+.player-picker-toggle { position: absolute; right: 0; top: 0; height: 100%; width: 1.6rem; border: 0; background: transparent; color: var(--text-secondary); cursor: pointer; padding: 0; }
+.player-options { position: absolute; left: 0; top: calc(100% + 3px); width: max(100%, 260px); max-width: calc(100vw - 32px); max-height: 240px; overflow-y: auto; z-index: 30; background: var(--bg-card); border: 1px solid var(--border-color); border-radius: var(--radius); box-shadow: 0 4px 14px #0003; }
+.player-options.align-right { right: 0; left: auto; }
+.player-options[hidden] { display: none; }
+.player-options button { display: block; width: 100%; padding: 0.55rem 0.7rem; border: 0; border-radius: 0; text-align: left; background: transparent; color: var(--text-primary); cursor: pointer; font-size: 0.8rem; }
+.player-options button:hover, .player-options button[aria-selected="true"] { background: var(--bg-card-alt); color: var(--hf-red); }
+.player-no-results { padding: 0.6rem; font-size: 0.75rem; color: var(--text-secondary); }
+
+@media (max-width: 900px) {
+  .dashboard { grid-template-columns: 1fr; height: auto; overflow: visible; }
+  .app-container { height: auto; min-height: 100vh; }
+  .panel { overflow: visible; min-width: 0; padding: 1rem; }
+  .lineup-container { grid-template-columns: 1fr; }
+  .selector-group { grid-template-columns: minmax(0, 1fr); }
+  .field { min-width: 0; }
+}

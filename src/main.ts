@@ -27,8 +27,8 @@ function dateForMode(demoMode: boolean): string {
 function updateFeatureAvailability(refs: AppRefs): void {
   refs.newsFeedCard.style.display = state.demoMode ? "" : "none";
   refs.fetchLinesBtn.disabled = false;
-  refs.fetchLinesBtn.textContent = state.demoMode ? "Fetch Demo Lines" : "Fetch from NHL.com";
-  refs.fetchLinesBtn.title = "Fetch the selected day's projected lineup, when NHL.com has published it.";
+  refs.fetchLinesBtn.textContent = state.demoMode ? "Fetch Demo Lines" : "Refresh Lines";
+  refs.fetchLinesBtn.title = "NHL.com projections, or last-game combinations.";
 }
 
 // ─── Settings ─────────────────────────────────────────────────────────────────
@@ -199,32 +199,36 @@ async function fetchAndApplyProjectedLines(
   const container = team === "away" ? refs.awayLineupSlots : refs.homeLineupSlots;
   syncLineupUI(container, state.lineups[team]);
   renderStartingGoalies(refs);
-  const message = `${lines.sourceName}${lines.projectedDate ? ` · report ${lines.projectedDate}` : ""} · updated ${new Date(lines.updatedAt).toLocaleString()}`;
+  const reportDate = lines.lineupDate || lines.projectedDate;
+  const dateLabel = reportDate ? new Date(`${reportDate}T12:00:00Z`).toLocaleDateString(undefined, {month: "short", day: "numeric"}) : "";
+  const message = `${lines.sourceName}${dateLabel ? ` · ${dateLabel}` : ""}`;
   refs.lineupImportStatus.textContent = message;
   const source = container.querySelector<HTMLElement>(".lineup-source");
   if (source) {
-    source.textContent = message;
+    source.replaceChildren();
+    source.title = lines.sourceKind === "last-game" ? "Inferred from last game's 5-on-5 shifts. Goalies are from that game." : "Projected lines";
     if (lines.sourceUrl) {
       const link = document.createElement("a");
       link.href = lines.sourceUrl;
-      link.textContent = " View report";
+      link.textContent = message;
       link.target = "_blank";
       link.rel = "noopener noreferrer";
       source.appendChild(link);
-    }
+    } else source.textContent = message;
   }
   return counts;
 }
 
 async function autoFetchProjectedLines(refs: AppRefs, team: "away" | "home", teamAbbrev: string): Promise<void> {
   const lineup = state.lineups[team];
+  const before = JSON.stringify(lineup);
   try {
     await fetchAndApplyProjectedLines(refs, team, teamAbbrev);
   } catch (error) {
-    if (state.lineups[team] !== lineup) return;
+    if (state.lineups[team] !== lineup || JSON.stringify(lineup) !== before) return;
     const container = team === "away" ? refs.awayLineupSlots : refs.homeLineupSlots;
     const source = container.querySelector<HTMLElement>(".lineup-source");
-    if (source) source.textContent = `Auto-import unavailable: ${(error as Error).message} Review selections manually.`;
+    if (source) { source.textContent = "Roster"; source.title = "No lines available yet."; }
     console.warn(`Projected lines unavailable for ${teamAbbrev}:`, error);
   }
 }
@@ -269,8 +273,7 @@ async function loadSelectedGameDetails(refs: AppRefs): Promise<void> {
     renderLineupSlots("home", rosterHome, refs.homeLineupSlots, state, () => renderStartingGoalies(refs));
     renderStartingGoalies(refs);
 
-    // NHL.com only applies reports matching the selected date. On failure,
-    // retain the roster selections and show the reason above each lineup.
+    // Prefer dated projections, with last-game combinations as a baseline.
     await Promise.all([
       autoFetchProjectedLines(refs, "away", game.awayTeam.abbrev),
       autoFetchProjectedLines(refs, "home", game.homeTeam.abbrev),
@@ -836,7 +839,8 @@ function init(): void {
       closeModal(refs.importModal);
     } catch (e) {
       console.error("fetchProjectedLines error:", e);
-      refs.lineupImportStatus.textContent = (e as Error).message;
+      refs.lineupImportStatus.textContent = "Lines unavailable.";
+      refs.lineupImportStatus.title = (e as Error).message;
     }
   });
 

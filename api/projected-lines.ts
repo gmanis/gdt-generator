@@ -1,5 +1,6 @@
 import { NHL_TEAMS } from '../src/teams';
 import { parseNhlProjectedLines } from '../src/nhlProjectedLines';
+import { reconstructLastGameLines } from '../src/lastGameLines';
 
 export const config = { runtime: 'edge' };
 
@@ -25,9 +26,34 @@ export default async function handler(request: Request): Promise<Response> {
       headers: { 'Accept': 'text/html', 'User-Agent': 'Mozilla/5.0' },
       signal: AbortSignal.timeout(12000),
     });
-    if (!response.ok) return json({ error: `NHL.com returned ${response.status}. Existing selections were kept.` }, 502);
-    return json(parseNhlProjectedLines(await response.text(), team.name, date, url));
-  } catch (error) {
-    return json({ error: error instanceof Error ? error.message : 'NHL.com lineup import failed.' }, 502);
-  }
+    if (response.ok) {
+      const lines = parseNhlProjectedLines(await response.text(), team.name, date, url);
+      return json({...lines, sourceName: 'NHL.com', sourceKind: 'projected'});
+    }
+  } catch { /* No matching report yet; use the last completed game. */ }
+
+  const getJson = async (url: string) => {
+    const response = await fetch(url, { signal: AbortSignal.timeout(10000), headers: { Accept: 'application/json' } });
+    if (!response.ok) throw new Error('NHL data unavailable.');
+    return response.json();
+  };
+  try {
+    let schedule = await getJson(`https://api-web.nhle.com/v1/club-schedule-season/${team.abbrev}/${year}${year + 1}`);
+    let games = schedule.games.filter((game: any) => ['OFF', 'FINAL'].includes(game.gameState) && game.gameDate < date);
+    if (!games.length) {
+      schedule = await getJson(`https://api-web.nhle.com/v1/club-schedule-season/${team.abbrev}/${year - 1}${year}`);
+      games = schedule.games.filter((game: any) => ['OFF', 'FINAL'].includes(game.gameState) && game.gameDate < date);
+    }
+    games.sort((a: any, b: any) => b.startTimeUTC.localeCompare(a.startTimeUTC));
+    for (const game of games.slice(0, 2)) {
+      try {
+        const [box, shifts] = await Promise.all([
+          getJson(`https://api-web.nhle.com/v1/gamecenter/${game.id}/boxscore`),
+          getJson(`https://api.nhle.com/stats/rest/en/shiftcharts?cayenneExp=gameId=${game.id}`),
+        ]);
+        return json(reconstructLastGameLines(box, shifts.data, team.abbrev));
+      } catch { /* A just-finished game's shifts may not be published yet. */ }
+    }
+  } catch { /* Keep the editor usable when upstream data is unavailable. */ }
+  return json({ error: 'Lines unavailable. Select or type players.' }, 502);
 }
