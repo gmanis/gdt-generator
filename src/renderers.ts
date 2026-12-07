@@ -87,6 +87,11 @@ export class BbCodeRenderer implements FormatRenderer {
       out += `Pair ${idx + 1}: ${player(pair[0])} - ${player(pair[1])}\n`;
     });
 
+    const extraF = lineup.extraForwards.filter(Boolean);
+    const extraD = lineup.extraDefense.filter(Boolean);
+    if (extraF.length) out += `\nExtra forwards: ${extraF.map(player).join(", ")}\n`;
+    if (extraD.length) out += `Extra defense: ${extraD.map(player).join(", ")}\n`;
+
     out += `\n[B][SIZE=4]Goalies[/SIZE][/B]\n`;
     out += `Starter: ${player(lineup.goalies[0])}\n`;
     out += `Backup: ${player(lineup.goalies[1])}\n`;
@@ -185,6 +190,11 @@ export class MarkdownRenderer implements FormatRenderer {
     lineup.defense.forEach((pair, idx) => {
       out += `* **Pair ${idx + 1}**: ${player(pair[0])} - ${player(pair[1])}\n`;
     });
+
+    const extraF = lineup.extraForwards.filter(Boolean);
+    const extraD = lineup.extraDefense.filter(Boolean);
+    if (extraF.length) out += `\n* **Extra forwards**: ${extraF.map(player).join(", ")}\n`;
+    if (extraD.length) out += `* **Extra defense**: ${extraD.map(player).join(", ")}\n`;
 
     out += `\n### Goalies\n`;
     out += `* **Starter**: ${player(lineup.goalies[0])}\n`;
@@ -290,6 +300,11 @@ export class HtmlRenderer implements FormatRenderer {
       out += `  <div style="margin: 5px 0;"><strong>Pair ${idx + 1}</strong>: ${player(pair[0])} - ${player(pair[1])}</div>\n`;
     });
 
+    const extraF = lineup.extraForwards.filter(Boolean);
+    const extraD = lineup.extraDefense.filter(Boolean);
+    if (extraF.length) out += `  <div><strong>Extra forwards</strong>: ${extraF.map(player).join(", ")}</div>\n`;
+    if (extraD.length) out += `  <div><strong>Extra defense</strong>: ${extraD.map(player).join(", ")}</div>\n`;
+
     out += `  <div style="font-weight: bold; font-size: 18px; margin: 15px 0 10px 0; color: #fff; border-bottom: 1px solid #444; padding-bottom: 5px;">Goalies</div>\n`;
     out += `  <div style="margin: 5px 0;"><strong>Starter</strong>: ${player(lineup.goalies[0])}</div>\n`;
     out += `  <div style="margin: 5px 0;"><strong>Backup</strong>: ${player(lineup.goalies[1])}</div>\n`;
@@ -306,7 +321,7 @@ export class HtmlRenderer implements FormatRenderer {
   }
 
   renderLineup(lineup: LineupConfig): string {
-    return this.buildLineup(lineup, name => name || "TBD");
+    return this.buildLineup(lineup, name => escapeHtml(name) || "TBD");
   }
 
   renderLineupWithPhotos(lineup: LineupConfig, headshots: HeadshotMap): string {
@@ -316,7 +331,7 @@ export class HtmlRenderer implements FormatRenderer {
       const img = headshot
         ? `<img src="${headshot}" alt="" style="height: 28px; width: 28px; border-radius: 50%; object-fit: cover; vertical-align: middle; margin-right: 4px;">`
         : "";
-      return `${img}${name}`;
+      return `${img}${escapeHtml(name)}`;
     });
   }
 
@@ -332,4 +347,8 @@ export class HtmlRenderer implements FormatRenderer {
     // Twitter's own oEmbed HTML — a real embedded tweet card, not a paraphrase.
     return tweets.map(t => `<div style="margin: 15px 0;">${t.html}</div>`).join("\n");
   }
+}
+
+function escapeHtml(text: string): string {
+  return text.replace(/[&<>"']/g, char => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]!);
 }

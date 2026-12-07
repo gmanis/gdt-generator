@@ -10,6 +10,8 @@ export const emptyLineup = (): LineupConfig => ({
   forwards: [["", "", ""], ["", "", ""], ["", "", ""], ["", "", ""]],
   defense:  [["", ""],    ["", ""],    ["", ""]],
   goalies:  ["", ""],
+  extraForwards: ["", ""],
+  extraDefense: [""],
   scratches: [],
   notes: "",
 });

@@ -127,6 +127,8 @@ export interface LineupConfig {
   forwards: string[][]; // 4 lines, each with [LW, C, RW]
   defense: string[][];  // 3 pairs, each with [LD, RD]
   goalies: string[];    // [Starter, Backup]
+  extraForwards: string[]; // optional 13th/14th forwards
+  extraDefense: string[];  // optional 7th defenseman
   scratches: string[];  // scratch players
   notes: string;        // custom lineup notes
 }

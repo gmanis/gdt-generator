@@ -871,3 +871,13 @@ textarea.editor {
   font-size: 0.8rem;
   color: var(--text-secondary);
 }
+
+.lineup-slot {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  min-width: 0;
+  font-size: 0.7rem;
+  color: var(--text-secondary);
+}
+.lineup-slot input { width: 100%; min-width: 0; }

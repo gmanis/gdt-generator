@@ -1,38 +1,8 @@
 import { Roster, LineupConfig, Player, DailyFaceoffLines } from "./types";
 import { AppState, emptyLineup } from "./state";
 
-// ─── Player Select ────────────────────────────────────────────────────────────
-
-export function createPlayerSelect(
-  players: { firstName: string; lastName: string; sweaterNumber: number; positionCode: string }[],
-  placeholder: string,
-): HTMLSelectElement {
-  const select = document.createElement("select");
-
-  const empty = document.createElement("option");
-  empty.value = "";
-  empty.textContent = `-- ${placeholder} --`;
-  select.appendChild(empty);
-
-  [...players]
-    .sort((a, b) => a.sweaterNumber - b.sweaterNumber)
-    .forEach(p => {
-      const opt = document.createElement("option");
-      opt.value = `${p.firstName} ${p.lastName}`;
-      opt.textContent = `#${p.sweaterNumber} - ${p.lastName}, ${p.firstName} (${p.positionCode})`;
-      select.appendChild(opt);
-    });
-
-  return select;
-}
-
-// ─── Render Lineup Slots ──────────────────────────────────────────────────────
-
-/**
- * Populates a lineup container with dropdowns for all forward lines,
- * defensive pairings, and goalie slots. Auto-fills from roster order.
- * Mutates state.lineups[team] as the user changes selections.
- */
+// Roster suggestions remain available, but every slot also accepts a name that
+// isn't on the API roster (call-ups, trades, or a failed roster request).
 export function renderLineupSlots(
   team: "away" | "home",
   roster: Roster,
@@ -40,110 +10,104 @@ export function renderLineupSlots(
   state: AppState,
   onGoalieChange?: () => void,
 ): void {
-  container.innerHTML = "";
-
+  container.replaceChildren();
   const lineup = emptyLineup();
   state.lineups[team] = lineup;
 
-  const { forwards: fList, defensemen: dList, goalies: gList } = roster;
-  const fPositions = ["LW", "C", "RW"];
-  const dPositions = ["LD", "RD"];
+  const hint = document.createElement("p");
+  hint.className = "info-text";
+  hint.textContent = "Choose a roster suggestion or type any player name. Clear a slot to leave it open. Extra skaters are optional.";
+  container.appendChild(hint);
 
-  // Forward lines
-  const fLabel = document.createElement("div");
-  fLabel.className = "section-label";
-  fLabel.textContent = "Forward Lines";
-  container.appendChild(fLabel);
+  const addSection = (label: string) => {
+    const heading = document.createElement("div");
+    heading.className = "section-label";
+    heading.textContent = label;
+    container.appendChild(heading);
+  };
 
-  for (let l = 0; l < 4; l++) {
-    const row = document.createElement("div");
-    row.className = "row-three-slots";
-    for (let i = 0; i < 3; i++) {
-      const select = createPlayerSelect(fList, `Line ${l + 1} ${fPositions[i]}`);
-      const rIdx = l * 3 + i;
-      if (rIdx < fList.length) {
-        const name = `${fList[rIdx].firstName} ${fList[rIdx].lastName}`;
-        select.value = name;
-        lineup.forwards[l][i] = name;
-      }
-      select.addEventListener("change", e => {
-        lineup.forwards[l][i] = (e.target as HTMLSelectElement).value;
+  const lists = new Map<Player[], string>();
+  const addSlot = (row: HTMLElement, players: Player[], label: string, path: string, initial = "") => {
+    let listId = lists.get(players);
+    if (!listId) {
+      listId = `${team}-roster-${lists.size}`;
+      lists.set(players, listId);
+      const list = document.createElement("datalist");
+      list.id = listId;
+      [...players].sort((a, b) => a.sweaterNumber - b.sweaterNumber).forEach(player => {
+        const option = document.createElement("option");
+        option.value = `${player.firstName} ${player.lastName}`;
+        option.label = `#${player.sweaterNumber} (${player.positionCode})`;
+        list.appendChild(option);
       });
-      row.appendChild(select);
+      container.appendChild(list);
     }
-    container.appendChild(row);
-  }
-
-  // Defense pairs
-  const dLabel = document.createElement("div");
-  dLabel.className = "section-label";
-  dLabel.textContent = "Defense Pairings";
-  container.appendChild(dLabel);
-
-  for (let p = 0; p < 3; p++) {
-    const row = document.createElement("div");
-    row.className = "row-two-slots";
-    for (let i = 0; i < 2; i++) {
-      const select = createPlayerSelect(dList, `Pair ${p + 1} ${dPositions[i]}`);
-      const rIdx = p * 2 + i;
-      if (rIdx < dList.length) {
-        const name = `${dList[rIdx].firstName} ${dList[rIdx].lastName}`;
-        select.value = name;
-        lineup.defense[p][i] = name;
-      }
-      select.addEventListener("change", e => {
-        lineup.defense[p][i] = (e.target as HTMLSelectElement).value;
-      });
-      row.appendChild(select);
-    }
-    container.appendChild(row);
-  }
-
-  // Goalies
-  const gLabel = document.createElement("div");
-  gLabel.className = "section-label";
-  gLabel.textContent = "Goalies";
-  container.appendChild(gLabel);
-
-  const gRow = document.createElement("div");
-  gRow.className = "row-two-slots";
-  const gRoles = ["Starter", "Backup"];
-  for (let g = 0; g < 2; g++) {
-    const select = createPlayerSelect(gList, gRoles[g]);
-    if (g < gList.length) {
-      const name = `${gList[g].firstName} ${gList[g].lastName}`;
-      select.value = name;
-      lineup.goalies[g] = name;
-    }
-    select.addEventListener("change", e => {
-      lineup.goalies[g] = (e.target as HTMLSelectElement).value;
-      onGoalieChange?.();
+    const field = document.createElement("label");
+    field.className = "lineup-slot";
+    field.textContent = label;
+    const input = document.createElement("input");
+    input.type = "text";
+    input.setAttribute("list", listId);
+    input.setAttribute("aria-label", `${team} ${label}`);
+    input.placeholder = "Choose or type a name";
+    input.dataset.slot = path;
+    input.value = initial;
+    input.addEventListener("input", () => {
+      const [group, index, slot] = path.split(".");
+      const current = state.lineups[team];
+      const name = input.value.trim();
+      if (group === "forwards" || group === "defense") current[group][+index][+slot] = name;
+      else if (group === "goalies" || group === "extraForwards" || group === "extraDefense") current[group][+index] = name;
+      if (group === "goalies") onGoalieChange?.();
     });
-    gRow.appendChild(select);
+    field.appendChild(input);
+    row.appendChild(field);
+  };
+
+  for (const group of ["forwards", "defense"] as const) {
+    const players = group === "forwards" ? roster.forwards : roster.defensemen;
+    const positions = group === "forwards" ? ["LW", "C", "RW"] : ["LD", "RD"];
+    addSection(group === "forwards" ? "Forward Lines" : "Defense Pairings");
+    lineup[group].forEach((slots, index) => {
+      const row = document.createElement("div");
+      row.className = group === "forwards" ? "row-three-slots" : "row-two-slots";
+      slots.forEach((_, slot) => {
+        const player = players[index * positions.length + slot];
+        const name = player ? `${player.firstName} ${player.lastName}` : "";
+        slots[slot] = name;
+        addSlot(row, players, `${group === "forwards" ? "Line" : "Pair"} ${index + 1} ${positions[slot]}`, `${group}.${index}.${slot}`, name);
+      });
+      container.appendChild(row);
+    });
+    addSection(group === "forwards" ? "Extra Forwards (optional)" : "Extra Defense (optional)");
+    const extras = document.createElement("div");
+    extras.className = "row-two-slots";
+    const extraGroup = group === "forwards" ? "extraForwards" : "extraDefense";
+    lineup[extraGroup].forEach((_, index) => {
+      addSlot(extras, players, group === "forwards" ? `Extra forward ${index + 1}` : "7th defenseman", `${extraGroup}.${index}`);
+    });
+    container.appendChild(extras);
   }
-  container.appendChild(gRow);
+
+  addSection("Goalies");
+  const row = document.createElement("div");
+  row.className = "row-two-slots";
+  lineup.goalies.forEach((_, index) => {
+    const player = roster.goalies[index];
+    const name = player ? `${player.firstName} ${player.lastName}` : "";
+    lineup.goalies[index] = name;
+    addSlot(row, roster.goalies, index === 0 ? "Starter" : "Backup", `goalies.${index}`, name);
+  });
+  container.appendChild(row);
 }
 
-// ─── Sync Dropdowns After Paste Import ───────────────────────────────────────
-
-/**
- * After parseProjectedLines() updates state.lineups[team],
- * walk the container's <select> elements in order and force their values.
- */
+/** Sync by slot identity, including imported names missing from the roster. */
 export function syncLineupUI(container: HTMLElement, lineup: LineupConfig): void {
-  const selects = Array.from(container.querySelectorAll<HTMLSelectElement>("select"));
-  let idx = 0;
-
-  for (let l = 0; l < 4; l++)
-    for (let i = 0; i < 3; i++)
-      if (idx < selects.length) selects[idx++].value = lineup.forwards[l][i] ?? "";
-
-  for (let p = 0; p < 3; p++)
-    for (let i = 0; i < 2; i++)
-      if (idx < selects.length) selects[idx++].value = lineup.defense[p][i] ?? "";
-
-  for (let g = 0; g < 2; g++)
-    if (idx < selects.length) selects[idx++].value = lineup.goalies[g] ?? "";
+  container.querySelectorAll<HTMLInputElement>("input[data-slot]").forEach(input => {
+    const [group, index, slot] = input.dataset.slot!.split(".");
+    if (group === "forwards" || group === "defense") input.value = lineup[group][+index]?.[+slot] ?? "";
+    else if (group === "goalies" || group === "extraForwards" || group === "extraDefense") input.value = lineup[group][+index] ?? "";
+  });
 }
 
 // ─── Name Matching ────────────────────────────────────────────────────────────
@@ -197,7 +161,17 @@ export function parseProjectedLines(
   let fLines = 0, dPairs = 0, goalies = 0;
 
   for (const lineText of lines) {
-    const parts = lineText.split(/[-/,]+/).map(p => p.trim()).filter(Boolean);
+    const extra = /^(?:extra forwards?|extra defense(?:men)?|7th d(?:efenseman)?):\s*(.*)$/i.exec(lineText);
+    if (extra) {
+      const names = extra[1].split(/[,/]+/).map(p => p.trim()).filter(Boolean).map(fuzzyMatch);
+      if (/^extra forwards?/i.test(lineText)) lineup.extraForwards = [names[0] ?? "", names[1] ?? ""];
+      else lineup.extraDefense = [names[0] ?? ""];
+      continue;
+    }
+    // Skip headings/notes rather than accidentally importing them as goalies.
+    if (/projected lineup|^(?:forwards|defense(?:men)?|defence|goalies|status report|scratched|scratches|injured|notes)\b/i.test(lineText)) continue;
+    // A hyphen inside a player's name is not a line separator.
+    const parts = lineText.split(/\s+[-–—]+\s+|\s*[,/]+\s*/).map(p => p.trim()).filter(Boolean);
     if (parts.length === 3 && fLines < 4) {
       lineup.forwards[fLines] = [fuzzyMatch(parts[0]), fuzzyMatch(parts[1]), fuzzyMatch(parts[2])];
       fLines++;

@@ -1,6 +1,6 @@
 import { NhlLeagueProvider } from "./leagues";
 import { collectRefs, AppRefs } from "./refs";
-import { state } from "./state";
+import { state, emptyRoster } from "./state";
 import { renderLineupSlots, parseProjectedLines, applyDailyFaceoffLines, syncLineupUI } from "./lineup";
 import { generateThread, saveCurrentTemplate, DEFAULT_TEMPLATES } from "./generate";
 import { CacheManager } from "./cache";
@@ -240,9 +240,18 @@ async function loadSelectedGameDetails(refs: AppRefs): Promise<void> {
   renderTimezoneTable(refs);
 
   try {
+    const loadRoster = async (abbrev: string) => {
+      try {
+        return await provider.fetchTeamRoster(abbrev, state.demoMode);
+      } catch (error) {
+        console.warn(`Roster unavailable for ${abbrev}:`, error);
+        showToast(refs, `${abbrev} roster unavailable. Enter player names manually.`);
+        return emptyRoster();
+      }
+    };
     const [rosterAway, rosterHome] = await Promise.all([
-      provider.fetchTeamRoster(game.awayTeam.abbrev, state.demoMode),
-      provider.fetchTeamRoster(game.homeTeam.abbrev, state.demoMode),
+      loadRoster(game.awayTeam.abbrev),
+      loadRoster(game.homeTeam.abbrev),
     ]);
     state.rosters.away = rosterAway;
     state.rosters.home = rosterHome;
