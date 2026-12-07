@@ -79,8 +79,8 @@ export interface AppRefs {
   // Import lineup modal
   importModal: HTMLDivElement;
   importTeamSelect: HTMLSelectElement;
-  fetchDailyFaceoffBtn: HTMLButtonElement;
-  dailyFaceoffStatus: HTMLParagraphElement;
+  fetchLinesBtn: HTMLButtonElement;
+  lineupImportStatus: HTMLParagraphElement;
   quickPasteTextarea: HTMLTextAreaElement;
   parseLineupBtn: HTMLButtonElement;
   closeImportModal: HTMLButtonElement;

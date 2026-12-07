@@ -173,11 +173,14 @@ export interface TweetEmbed {
   text: string;
 }
 
-// Projected lines fetched from DailyFaceoff, already grouped by the source —
+// Projected lines fetched from a source, already grouped by the source —
 // forwards/defense are player-name arrays in the same shape as LineupConfig.
 export interface DailyFaceoffLines {
   teamName: string;
   sourceName: string;
+  sourceUrl?: string;
+  projectedDate?: string;
+  extraDefense?: string[];
   updatedAt: string;
   forwards: string[][];
   defense: string[][];

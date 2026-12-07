@@ -881,3 +881,6 @@ textarea.editor {
   color: var(--text-secondary);
 }
 .lineup-slot input { width: 100%; min-width: 0; }
+
+.lineup-slot select { width: 100%; min-width: 0; }
+.lineup-slot input[hidden] { display: none; }

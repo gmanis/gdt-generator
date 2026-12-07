@@ -16,7 +16,7 @@ export function renderLineupSlots(
 
   const hint = document.createElement("p");
   hint.className = "info-text";
-  hint.textContent = "Choose a roster suggestion or type any player name. Clear a slot to leave it open. Extra skaters are optional.";
+  hint.textContent = "Select a player, or choose “Type a player manually…” for someone missing from the roster. Extra skaters are optional.";
   container.appendChild(hint);
 
   const addSection = (label: string) => {
@@ -26,41 +26,50 @@ export function renderLineupSlots(
     container.appendChild(heading);
   };
 
-  const lists = new Map<Player[], string>();
+  const source = document.createElement("p");
+  source.className = "info-text lineup-source";
+  source.textContent = "Roster order — review lines before posting.";
+  container.appendChild(source);
+
   const addSlot = (row: HTMLElement, players: Player[], label: string, path: string, initial = "") => {
-    let listId = lists.get(players);
-    if (!listId) {
-      listId = `${team}-roster-${lists.size}`;
-      lists.set(players, listId);
-      const list = document.createElement("datalist");
-      list.id = listId;
-      [...players].sort((a, b) => a.sweaterNumber - b.sweaterNumber).forEach(player => {
-        const option = document.createElement("option");
-        option.value = `${player.firstName} ${player.lastName}`;
-        option.label = `#${player.sweaterNumber} (${player.positionCode})`;
-        list.appendChild(option);
-      });
-      container.appendChild(list);
-    }
-    const field = document.createElement("label");
+    const field = document.createElement("div");
     field.className = "lineup-slot";
-    field.textContent = label;
+    const caption = document.createElement("label");
+    caption.textContent = label;
+    const select = document.createElement("select");
+    select.id = `${team}-${path.replace(/\./g, "-")}`;
+    caption.htmlFor = select.id;
+    select.setAttribute("aria-label", `${team} ${label}`);
+    select.dataset.slot = path;
+    const empty = new Option("-- Select player --", "");
+    select.add(empty);
+    [...players].sort((a, b) => a.sweaterNumber - b.sweaterNumber).forEach(player => {
+      const name = `${player.firstName} ${player.lastName}`;
+      select.add(new Option(`#${player.sweaterNumber} - ${player.lastName}, ${player.firstName} (${player.positionCode})`, name));
+    });
+    select.add(new Option("Type a player manually…", "__manual__"));
     const input = document.createElement("input");
     input.type = "text";
-    input.setAttribute("list", listId);
-    input.setAttribute("aria-label", `${team} ${label}`);
-    input.placeholder = "Choose or type a name";
-    input.dataset.slot = path;
-    input.value = initial;
-    input.addEventListener("input", () => {
+    input.placeholder = "Player name";
+    input.setAttribute("aria-label", `${team} ${label} manual name`);
+    input.dataset.manualSlot = path;
+    input.hidden = true;
+    const update = (name: string) => {
       const [group, index, slot] = path.split(".");
       const current = state.lineups[team];
-      const name = input.value.trim();
+      source.textContent = "Manual selections — review before posting.";
       if (group === "forwards" || group === "defense") current[group][+index][+slot] = name;
       else if (group === "goalies" || group === "extraForwards" || group === "extraDefense") current[group][+index] = name;
       if (group === "goalies") onGoalieChange?.();
+    };
+    select.addEventListener("change", () => {
+      input.hidden = select.value !== "__manual__";
+      if (!input.hidden) input.focus();
+      update(input.hidden ? select.value : input.value.trim());
     });
-    field.appendChild(input);
+    input.addEventListener("input", () => update(input.value.trim()));
+    select.value = initial;
+    field.append(caption, select, input);
     row.appendChild(field);
   };
 
@@ -103,10 +112,17 @@ export function renderLineupSlots(
 
 /** Sync by slot identity, including imported names missing from the roster. */
 export function syncLineupUI(container: HTMLElement, lineup: LineupConfig): void {
-  container.querySelectorAll<HTMLInputElement>("input[data-slot]").forEach(input => {
-    const [group, index, slot] = input.dataset.slot!.split(".");
-    if (group === "forwards" || group === "defense") input.value = lineup[group][+index]?.[+slot] ?? "";
-    else if (group === "goalies" || group === "extraForwards" || group === "extraDefense") input.value = lineup[group][+index] ?? "";
+  container.querySelectorAll<HTMLSelectElement>("select[data-slot]").forEach(select => {
+    const path = select.dataset.slot!;
+    const [group, index, slot] = path.split(".");
+    let name = "";
+    if (group === "forwards" || group === "defense") name = lineup[group][+index]?.[+slot] ?? "";
+    else if (group === "goalies" || group === "extraForwards" || group === "extraDefense") name = lineup[group][+index] ?? "";
+    const input = select.parentElement!.querySelector<HTMLInputElement>("input")!;
+    const known = Array.from(select.options).some(option => option.value === name && name !== "__manual__");
+    select.value = known ? name : "__manual__";
+    input.hidden = known;
+    input.value = known ? "" : name;
   });
 }
 
@@ -215,6 +231,8 @@ export function applyDailyFaceoffLines(
     lineup.defense[idx] = [fuzzyMatch(pair[0]), fuzzyMatch(pair[1])];
     if (pair.some(Boolean)) dPairs++;
   });
+
+  if (lines.extraDefense) lineup.extraDefense = [fuzzyMatch(lines.extraDefense[0] ?? "")];
 
   lines.goalies.slice(0, 2).forEach((name, idx) => {
     lineup.goalies[idx] = fuzzyMatch(name);

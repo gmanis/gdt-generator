@@ -10,7 +10,7 @@ import { showToast, showLoading, hideLoading, openModal, closeModal } from "./ui
 import { NHL_TEAMS } from "./teams";
 import { fetchTweetEmbed, isTweetUrl } from "./tweets";
 import { TEMPLATE_PLACEHOLDERS } from "./templates";
-import { fetchDailyFaceoffLines } from "./dailyfaceoff";
+import { fetchProjectedLines } from "./projectedLines";
 import { resolveStartingGoalie, StartingGoalieInfo } from "./goalieCompare";
 import { CITY_TIMEZONES, cityOptionLabel, resolveTimeZoneInput, gameTimesForCities } from "./timezones";
 
@@ -23,20 +23,12 @@ function dateForMode(demoMode: boolean): string {
   return demoMode ? DEMO_DATE : new Date().toISOString().split("T")[0];
 }
 
-/**
- * ESPN's news API and DailyFaceoff both block requests from Vercel's IP
- * ranges with a 403 — confirmed real, not a bug on our end, and not something
- * fixable short of a paid bot-bypass proxy. Rather than let users hit an
- * always-fails button/always-empty card in production, hide/disable them
- * outside demo mode. Both still work fully in demo mode.
- */
+/** ESPN news remains unavailable on this host; lineup import now uses NHL.com. */
 function updateFeatureAvailability(refs: AppRefs): void {
   refs.newsFeedCard.style.display = state.demoMode ? "" : "none";
-
-  refs.fetchDailyFaceoffBtn.disabled = !state.demoMode;
-  refs.fetchDailyFaceoffBtn.title = state.demoMode
-    ? ""
-    : "Unavailable outside Demo Mode — DailyFaceoff blocks automated requests from this deployment's host. Use the paste option below instead.";
+  refs.fetchLinesBtn.disabled = false;
+  refs.fetchLinesBtn.textContent = state.demoMode ? "Fetch Demo Lines" : "Fetch from NHL.com";
+  refs.fetchLinesBtn.title = "Fetch the selected day's projected lineup, when NHL.com has published it.";
 }
 
 // ─── Settings ─────────────────────────────────────────────────────────────────
@@ -190,32 +182,50 @@ async function loadGamesList(refs: AppRefs): Promise<void> {
   }
 }
 
-/**
- * Fetches DailyFaceoff lines for one team and applies them, syncing the
- * lineup dropdowns and the (possibly hidden, if the import modal isn't open)
- * status line. Shared by the manual "Fetch from DailyFaceoff" button and the
- * automatic fetch that runs whenever a game is selected.
- */
-async function fetchAndApplyDailyFaceoffLines(
+/** Apply a date-checked source report without replacing edits made in flight. */
+async function fetchAndApplyProjectedLines(
   refs: AppRefs,
   team: "away" | "home",
   teamAbbrev: string,
 ): Promise<{ fLines: number; dPairs: number; goalies: number }> {
-  const lines = await fetchDailyFaceoffLines(teamAbbrev, state.demoMode);
+  const gameId = state.selectedGame?.id;
+  const lineup = state.lineups[team];
+  const before = JSON.stringify(lineup);
+  const lines = await fetchProjectedLines(teamAbbrev, state.currentDate, state.demoMode);
+  if (state.selectedGame?.id !== gameId || state.lineups[team] !== lineup || JSON.stringify(lineup) !== before) {
+    throw new Error("Selections changed while fetching. Existing selections were kept; fetch again to apply the report.");
+  }
   const counts = applyDailyFaceoffLines(lines, team, state);
   const container = team === "away" ? refs.awayLineupSlots : refs.homeLineupSlots;
   syncLineupUI(container, state.lineups[team]);
   renderStartingGoalies(refs);
-  refs.dailyFaceoffStatus.textContent = `${lines.sourceName} · updated ${new Date(lines.updatedAt).toLocaleDateString()}`;
+  const message = `${lines.sourceName}${lines.projectedDate ? ` · report ${lines.projectedDate}` : ""} · updated ${new Date(lines.updatedAt).toLocaleString()}`;
+  refs.lineupImportStatus.textContent = message;
+  const source = container.querySelector<HTMLElement>(".lineup-source");
+  if (source) {
+    source.textContent = message;
+    if (lines.sourceUrl) {
+      const link = document.createElement("a");
+      link.href = lines.sourceUrl;
+      link.textContent = " View report";
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      source.appendChild(link);
+    }
+  }
   return counts;
 }
 
-/** Best-effort auto-fetch: falls back silently to the roster-order auto-fill on failure. */
-async function autoFetchDailyFaceoffLines(refs: AppRefs, team: "away" | "home", teamAbbrev: string): Promise<void> {
+async function autoFetchProjectedLines(refs: AppRefs, team: "away" | "home", teamAbbrev: string): Promise<void> {
+  const lineup = state.lineups[team];
   try {
-    await fetchAndApplyDailyFaceoffLines(refs, team, teamAbbrev);
-  } catch (e) {
-    console.warn(`DailyFaceoff auto-fetch failed for ${teamAbbrev}:`, e);
+    await fetchAndApplyProjectedLines(refs, team, teamAbbrev);
+  } catch (error) {
+    if (state.lineups[team] !== lineup) return;
+    const container = team === "away" ? refs.awayLineupSlots : refs.homeLineupSlots;
+    const source = container.querySelector<HTMLElement>(".lineup-source");
+    if (source) source.textContent = `Auto-import unavailable: ${(error as Error).message} Review selections manually.`;
+    console.warn(`Projected lines unavailable for ${teamAbbrev}:`, error);
   }
 }
 
@@ -259,17 +269,12 @@ async function loadSelectedGameDetails(refs: AppRefs): Promise<void> {
     renderLineupSlots("home", rosterHome, refs.homeLineupSlots, state, () => renderStartingGoalies(refs));
     renderStartingGoalies(refs);
 
-    // Best-effort: auto-populate projected lines from DailyFaceoff for both
-    // teams, falling back to the roster-order auto-fill above if it fails.
-    // Skipped entirely outside demo mode — DailyFaceoff blocks this
-    // deployment's requests outright, so it would just be a guaranteed-failed
-    // round trip every time (see updateFeatureAvailability).
-    if (state.demoMode) {
-      await Promise.all([
-        autoFetchDailyFaceoffLines(refs, "away", game.awayTeam.abbrev),
-        autoFetchDailyFaceoffLines(refs, "home", game.homeTeam.abbrev),
-      ]);
-    }
+    // NHL.com only applies reports matching the selected date. On failure,
+    // retain the roster selections and show the reason above each lineup.
+    await Promise.all([
+      autoFetchProjectedLines(refs, "away", game.awayTeam.abbrev),
+      autoFetchProjectedLines(refs, "home", game.homeTeam.abbrev),
+    ]);
 
     state.standings = await provider.fetchStandings(state.demoMode);
 
@@ -759,7 +764,7 @@ function init(): void {
   refs.openSettingsBtn.addEventListener("click",   () => openModal(refs.settingsModal));
   refs.closeSettingsModal.addEventListener("click",() => closeModal(refs.settingsModal));
   refs.openImportModalBtn.addEventListener("click",() => {
-    refs.dailyFaceoffStatus.textContent = "";
+    refs.lineupImportStatus.textContent = "";
     openModal(refs.importModal);
   });
   refs.closeImportModal.addEventListener("click",  () => closeModal(refs.importModal));
@@ -818,20 +823,20 @@ function init(): void {
     closeModal(refs.importModal);
   });
 
-  // Lineup fetch from DailyFaceoff
-  refs.fetchDailyFaceoffBtn.addEventListener("click", async () => {
+  // Lineup fetch from NHL.com (demo data in Demo Mode)
+  refs.fetchLinesBtn.addEventListener("click", async () => {
     const team = refs.importTeamSelect.value as "away" | "home";
     const teamAbbrev = team === "away" ? state.selectedGame?.awayTeam.abbrev : state.selectedGame?.homeTeam.abbrev;
     if (!teamAbbrev) { showToast(refs, "Select a game first!"); return; }
 
-    refs.dailyFaceoffStatus.textContent = "Fetching…";
+    refs.lineupImportStatus.textContent = "Fetching…";
     try {
-      const { fLines, dPairs, goalies } = await fetchAndApplyDailyFaceoffLines(refs, team, teamAbbrev);
-      showToast(refs, `Fetched ${fLines} F lines, ${dPairs} D pairs, ${goalies} goalies from DailyFaceoff!`);
+      const { fLines, dPairs, goalies } = await fetchAndApplyProjectedLines(refs, team, teamAbbrev);
+      showToast(refs, `Fetched ${fLines} F lines, ${dPairs} D pairs, ${goalies} goalies!`);
       closeModal(refs.importModal);
     } catch (e) {
-      console.error("fetchDailyFaceoffLines error:", e);
-      refs.dailyFaceoffStatus.textContent = (e as Error).message;
+      console.error("fetchProjectedLines error:", e);
+      refs.lineupImportStatus.textContent = (e as Error).message;
     }
   });
 

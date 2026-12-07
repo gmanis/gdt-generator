@@ -1,6 +1,6 @@
 /**
  * Fetches JSON from one of this app's own /api/* serverless functions
- * (dailyfaceoff). Those only run when deployed on Vercel, or locally under
+ * (projected-lines, dailyfaceoff). Those only run when deployed on Vercel, or locally under
  * `vercel dev` — under plain `npm run dev` (Vite's own dev server), the
  * request falls through to Vite's dev server instead, which returns HTML,
  * not JSON. Left unguarded, that surfaces as a confusing "Unexpected token
